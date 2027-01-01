@@ -23,6 +23,7 @@ public sealed class WindowManager(IServiceProvider services, PortWatcher watcher
     private Window? _keepAlive;
     private bool _background;
     private int _count;
+    private int _lastId;
 
     /// <summary>A window opened or closed. Raised on the UI thread.</summary>
     public event EventHandler? WindowsChanged;
@@ -38,6 +39,15 @@ public sealed class WindowManager(IServiceProvider services, PortWatcher watcher
 
     /// <summary>How many windows are open. Unlike the windows themselves, it may be read on any thread.</summary>
     public int Count => Volatile.Read(ref _count);
+
+    /// <summary>The open windows, in the order they opened.</summary>
+    public IReadOnlyList<MainWindow> Windows => _windows.ToArray();
+
+    /// <summary>The window where a new tab of an AI assistant opens: the one used last.</summary>
+    public MainWindow? AssistantTarget => _lastActive ?? _windows.LastOrDefault();
+
+    /// <summary>The app ends with its last window; an app that an AI assistant started keeps running.</summary>
+    public bool QuitsWithLastWindow => !_background;
 
     /// <summary>
     /// Starts watching ports and opens the first window. An app that an AI assistant started runs
@@ -75,6 +85,7 @@ public sealed class WindowManager(IServiceProvider services, PortWatcher watcher
         if (position is { } at)
             window.AppWindow.Move(at);
 
+        window.Id = ++_lastId;
         _windows.Add(window);
         Volatile.Write(ref _count, _windows.Count);
         WindowsChanged?.Invoke(this, EventArgs.Empty);
@@ -89,11 +100,11 @@ public sealed class WindowManager(IServiceProvider services, PortWatcher watcher
 
     /// <summary>
     /// The device's tab, for an AI assistant: an existing one stays as it is, a new one opens in the
-    /// window used last. No window comes to the front, so the assistant does not take the focus. A
-    /// COMrade that an assistant started, and that has no window, opens one, also without
-    /// activating it: this is when the user first sees it.
+    /// window <paramref name="windowId"/>, or in the window used last. No window comes to the front,
+    /// so the assistant does not take the focus. A COMrade that an assistant started, and that has
+    /// no window, opens one, also without activating it: this is when the user first sees it.
     /// </summary>
-    public DeviceTabViewModel OpenTab(SerialPortInfo port)
+    public DeviceTabViewModel OpenTab(SerialPortInfo port, int? windowId = null)
     {
         foreach (var window in _windows)
         {
@@ -101,8 +112,18 @@ public sealed class WindowManager(IServiceProvider services, PortWatcher watcher
                 return tab;
         }
 
-        var target = _lastActive ?? _windows.LastOrDefault() ?? (_background ? OpenWindowWithoutFocus() : throw new InvalidOperationException("COMrade has no window open."));
+        var target = windowId is { } id
+            ? _windows.FirstOrDefault(window => window.Id == id) ?? throw new InvalidOperationException($"COMrade has no window {id}.")
+            : AssistantTarget ?? (_background ? OpenWindowWithoutFocus() : throw new InvalidOperationException("COMrade has no window open."));
         return target.ViewModel.OpenTab(port);
+    }
+
+    /// <summary>Opens an empty window that does not take the focus: for an AI assistant.</summary>
+    public MainWindow OpenWindowWithoutFocus()
+    {
+        var window = OpenWindow();
+        window.AppWindow.Show(activateWindow: false);
+        return window;
     }
 
     /// <summary>Selects the tab and brings its window to the front.</summary>
@@ -173,13 +194,6 @@ public sealed class WindowManager(IServiceProvider services, PortWatcher watcher
     {
         if (window.ViewModel.Tabs.Count == 0)
             window.Close();
-    }
-
-    private MainWindow OpenWindowWithoutFocus()
-    {
-        var window = OpenWindow();
-        window.AppWindow.Show(activateWindow: false);
-        return window;
     }
 
     private void OnClosed(MainWindow window)

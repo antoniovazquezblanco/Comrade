@@ -12,14 +12,46 @@ public interface IAssistantHost
     /// <summary>The device tabs of every window.</summary>
     Task<IReadOnlyList<IAssistantTab>> GetTabsAsync();
 
+    /// <summary>The windows, in the order they opened, each with its device tabs.</summary>
+    Task<IReadOnlyList<AssistantWindow>> GetWindowsAsync();
+
     /// <summary>
-    /// The device's tab; a device without one gets a new tab, selected, in the window used last.
-    /// No window is brought to the front.
+    /// The device's tab; a device without one gets a new tab, selected, in the window
+    /// <paramref name="window"/> (see <see cref="AssistantWindow.Id"/>), or in the window used last
+    /// when it is null. No window is brought to the front.
     /// </summary>
-    Task<IAssistantTab> OpenTabAsync(SerialPortInfo port);
+    Task<IAssistantTab> OpenTabAsync(SerialPortInfo port, int? window);
+
+    /// <summary>Opens an empty window. It is not brought to the front.</summary>
+    Task<AssistantWindow> OpenWindowAsync();
+
+    /// <summary>Closes the window, and the ports of its tabs.</summary>
+    Task<WindowClosing> CloseWindowAsync(int window);
 
     /// <summary>Selects the tab and brings its window to the front.</summary>
     Task ShowTabAsync(IAssistantTab tab);
+}
+
+/// <summary>A COMrade window as AI assistants see it, at the time it was asked for.</summary>
+/// <param name="Id">Tells the window from the others for as long as COMrade runs; never used again.</param>
+/// <param name="Title">What the window's title bar says.</param>
+/// <param name="Active">New tabs open here unless an assistant says otherwise: the window used last.</param>
+/// <param name="Tabs">The device tabs of the window; it may have others, such as the settings.</param>
+public sealed record AssistantWindow(int Id, string Title, bool Active, IReadOnlyList<IAssistantTab> Tabs);
+
+/// <summary>What closing a window came to.</summary>
+public enum WindowClosing
+{
+    Closed,
+
+    /// <summary>There is no such window, or it closed meanwhile.</summary>
+    NotFound,
+
+    /// <summary>
+    /// The window is the only one of a COMrade that the user started: it quits with its last window,
+    /// and takes the assistants' connection with it.
+    /// </summary>
+    OnlyWindow,
 }
 
 /// <summary>A device tab as AI assistants use it: what they do shows in the tab, as if typed.</summary>

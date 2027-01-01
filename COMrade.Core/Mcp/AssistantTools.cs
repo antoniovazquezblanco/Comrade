@@ -31,6 +31,7 @@ internal sealed class AssistantTools(
 
         - Start with list_ports. Name a port by its COM name (COM5) or by its tab's name.
         - open_port opens a device in a tab. A port already open in a tab is ready to use.
+        - Tabs are spread over COMrade's windows. list_windows shows them; open_window makes an empty one, and open_port's window parameter puts a tab there. close_window closes a window and the ports of its tabs: the user may be using it, so close only windows you opened unless asked to.
         - send_command sends a line and returns the reply. Pass until with the prompt that ends the reply (for example "=> " for U-Boot or "# " for a root shell) so it returns as soon as the reply is complete; without it, it returns after a pause in the output.
         - read returns the output you have not read yet; wait_for waits for text such as "Hit any key to stop autoboot"; write sends text or bytes without waiting, for example a single key or Ctrl+C ("\u0003").
         - Output is what the device sent, decoded as UTF-8 without colour codes. Ask read for hex when it is binary.
@@ -54,6 +55,8 @@ internal sealed class AssistantTools(
     private const int MaxOutputChars = 64 * 1024;
     private const int MaxBreakMs = 10_000;
     private const string PortParameter = "The port's COM name, e.g. COM5, or its tab's name.";
+    private const string WindowParameter = "The window's number, as list_windows and open_window give it.";
+    private const string AccessOff = "AI access is off in COMrade. The user can turn it on in Settings, under AI assistants.";
     private static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(1);
 
     private readonly Lock _lock = new();
@@ -75,6 +78,50 @@ internal sealed class AssistantTools(
         return new PortsResult(settings.Current.AiAccess, entries);
     }
 
+    [McpServerTool(Name = "list_windows", ReadOnly = true, Idempotent = true)]
+    [Description("Lists COMrade's windows and the device tabs in each, and which of them you may use. The window used last is the one open_port puts new tabs in.")]
+    public async Task<WindowsResult> ListWindowsAsync()
+    {
+        var windows = await host.GetWindowsAsync();
+        return new WindowsResult(settings.Current.AiAccess, windows.Select(Entry).ToList());
+    }
+
+    [McpServerTool(Name = "open_window")]
+    [Description("Opens an empty COMrade window, without taking the focus, and returns it. Put tabs in it with open_port's window parameter.")]
+    public async Task<WindowEntry> OpenWindowAsync()
+    {
+        if (settings.Current.AiAccess is AiAccess.Off)
+            throw new McpException(AccessOff);
+
+        return Entry(await host.OpenWindowAsync());
+    }
+
+    [McpServerTool(Name = "close_window")]
+    [Description("Closes a COMrade window and the ports of the tabs in it, with the output in their terminals. Only windows whose tabs you may all use; never the only window of a COMrade the user started, which would quit COMrade and end your connection.")]
+    public async Task<WindowResult> CloseWindowAsync([Description(WindowParameter)] int window)
+    {
+        if (settings.Current.AiAccess is AiAccess.Off)
+            throw new McpException(AccessOff);
+
+        var target = await FindWindowAsync(window);
+        foreach (var tab in target.Tabs)
+        {
+            if (Denial(tab.Session.Port, tab) is { } denial)
+                throw new McpException($"Window {window} has {Label(tab)}, so you may not close it: {denial}");
+        }
+
+        var ports = target.Tabs.Select(tab => tab.Session.Port.PortName).ToList();
+        var result = await host.CloseWindowAsync(window) switch
+        {
+            WindowClosing.Closed => ports.Count == 0
+                ? $"Closed window {window}."
+                : $"Closed window {window} and the ports of its tabs: {string.Join(", ", ports)}.",
+            WindowClosing.OnlyWindow => throw new McpException($"Window {window} is COMrade's only window, and the user started COMrade: it would quit and end your connection. Ask the user to close it."),
+            _ => throw NoWindow(window),
+        };
+        return new WindowResult(window, result);
+    }
+
     [McpServerTool(Name = "port_status", ReadOnly = true, Idempotent = true)]
     [Description("Details of a device's tab: port state, settings, control lines, byte counts, log file and how much output you have not read.")]
     public async Task<PortStatus> PortStatusAsync([Description(PortParameter)] string port) => Status(await TabAsync(port));
@@ -83,7 +130,8 @@ internal sealed class AssistantTools(
     [Description("Opens a port in a COMrade tab, with the settings remembered for the device, and returns its status. Does nothing to a port already open.")]
     public async Task<PortStatus> OpenPortAsync(
         [Description(PortParameter)] string port,
-        [Description("Speed to use, e.g. 115200; saved for the device. Leave out to keep the device's speed.")] int? baudRate = null)
+        [Description("Speed to use, e.g. 115200; saved for the device. Leave out to keep the device's speed.")] int? baudRate = null,
+        [Description("The window for a new tab, by the number list_windows and open_window give. Leave out for the window used last. A port already open in a tab stays in its window.")] int? window = null)
     {
         if (baudRate is <= 0)
             throw new McpException("baudRate must be a positive number, e.g. 115200.");
@@ -91,8 +139,10 @@ internal sealed class AssistantTools(
         var target = await FindAsync(port);
         if (target.Port.IsRefusedByDriver)
             throw new McpException($"Windows' driver refuses {target.Port.PortName}: it is an old or counterfeit Prolific PL2303. COMrade's port list shows the user how to fix the driver.");
+        if (target.Tab is null && window is not null)
+            await FindWindowAsync(window.Value);
 
-        var tab = target.Tab ?? await host.OpenTabAsync(target.Port);
+        var tab = target.Tab ?? await host.OpenTabAsync(target.Port, window);
         if (baudRate is { } speed && speed != tab.Settings.Serial.BaudRate
             && !await tab.ChangeSettingsAsync(tab.Settings with { Serial = tab.Settings.Serial with { BaudRate = speed } }))
             throw new McpException($"The driver of {Label(tab)} rejected {speed} baud; it keeps {tab.Settings.Serial.BaudRate}.");
@@ -467,10 +517,25 @@ internal sealed class AssistantTools(
         (await FindAsync(port)).Tab
         ?? throw new McpException($"{port.Trim()} has no tab in COMrade. Call open_port first.");
 
+    private async Task<AssistantWindow> FindWindowAsync(int window) =>
+        (await host.GetWindowsAsync()).FirstOrDefault(open => open.Id == window) ?? throw NoWindow(window);
+
+    private static McpException NoWindow(int window) => new($"There is no window {window}. list_windows lists them.");
+
+    private WindowEntry Entry(AssistantWindow window) => new(
+        window.Id,
+        window.Title,
+        window.Active,
+        window.Tabs.Select(tab => new WindowTab(
+            tab.Session.Port.PortName,
+            tab.Settings.Name,
+            tab.Session.State,
+            Denial(tab.Session.Port, tab) is null)).ToList());
+
     // Why the assistant may not use the device, or null when it may.
     private string? Denial(SerialPortInfo port, IAssistantTab? tab) => settings.Current.AiAccess switch
     {
-        AiAccess.Off => "AI access is off in COMrade. The user can turn it on in Settings, under AI assistants.",
+        AiAccess.Off => AccessOff,
         AiAccess.PerTab when !IsMcpEnabled(port, tab) => tab is null
             ? $"{port.PortName} does not have MCP turned on. Ask the user to open it in COMrade and turn on MCP in its tab's toolbar."
             : $"{Label(tab)} does not have MCP turned on. Ask the user to turn on MCP in its tab's toolbar.",

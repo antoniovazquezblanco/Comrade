@@ -74,7 +74,13 @@ public sealed class McpRelayTests : IAsyncDisposable
     {
         public Task<IReadOnlyList<IAssistantTab>> GetTabsAsync() => Task.FromResult<IReadOnlyList<IAssistantTab>>([]);
 
-        public Task<IAssistantTab> OpenTabAsync(SerialPortInfo port) => throw new InvalidOperationException("No windows.");
+        public Task<IReadOnlyList<AssistantWindow>> GetWindowsAsync() => Task.FromResult<IReadOnlyList<AssistantWindow>>([]);
+
+        public Task<IAssistantTab> OpenTabAsync(SerialPortInfo port, int? window) => throw new InvalidOperationException("No windows.");
+
+        public Task<AssistantWindow> OpenWindowAsync() => throw new InvalidOperationException("No windows.");
+
+        public Task<WindowClosing> CloseWindowAsync(int window) => Task.FromResult(WindowClosing.NotFound);
 
         public Task ShowTabAsync(IAssistantTab tab) => Task.CompletedTask;
     }

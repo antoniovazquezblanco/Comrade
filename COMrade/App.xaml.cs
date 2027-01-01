@@ -2,6 +2,7 @@ using System;
 using System.Net.Http;
 using System.Reflection;
 using System.Threading.Tasks;
+using COMrade.Core.Instance;
 using COMrade.Core.Mcp;
 using COMrade.Core.Ports;
 using COMrade.Core.Serial;
@@ -18,6 +19,11 @@ namespace COMrade;
 
 public partial class App : Application
 {
+    private SingleInstance? _instance;
+
+    // Whether COMrade is shutting down, for the UI thread to read: see OpenRequestedWindow.
+    private bool _quitting;
+
     public App()
     {
         InitializeComponent();
@@ -39,6 +45,17 @@ public partial class App : Application
         var background = McpLaunch.IsAnnounced();
 
         var windows = Services.GetRequiredService<WindowManager>();
+        var ui = DispatcherQueue.GetForCurrentThread();
+
+        // One COMrade per user session, so that one MCP server serves every window. While another
+        // runs, this start only asks it for a window (an assistant's start not even that) and ends.
+        _instance = SingleInstance.Start(!background, () => ui.InvokeAsync(() => OpenRequestedWindow(windows)));
+        if (_instance is null)
+        {
+            Exit();
+            return;
+        }
+
         windows.Start(background);
         // Created here, on the UI thread, where it then does its work.
         Services.GetRequiredService<UpdateService>().Start();
@@ -50,6 +67,17 @@ public partial class App : Application
         else
             // AI assistants are sent away with the last window, which shows their tabs.
             windows.LastWindowClosed += async (_, _) => await ShutDownAsync(windows, mcp);
+    }
+
+    // Another COMrade, started by the user, asks for a window. Raised on the UI thread; false while
+    // this one quits, so that the other one runs on its own.
+    private bool OpenRequestedWindow(WindowManager windows)
+    {
+        if (_quitting)
+            return false;
+
+        windows.OpenWindow().Activate();
+        return true;
     }
 
     // Without windows nobody sees COMrade run, so it may not outlive its use: it quits when it has
@@ -65,6 +93,7 @@ public partial class App : Application
             if (InUse())
                 return;
 
+            _quitting = true;
             await ShutDownAsync(windows, mcp);
             Exit();
         }));
@@ -73,8 +102,10 @@ public partial class App : Application
         lifetime.Check();
     }
 
-    private static async Task ShutDownAsync(WindowManager windows, McpPipeServer mcp)
+    private async Task ShutDownAsync(WindowManager windows, McpPipeServer mcp)
     {
+        // The place first: a COMrade started from now on takes it, and waits for the pipe.
+        _instance?.Dispose();
         windows.Stop();
         await mcp.DisposeAsync();
     }

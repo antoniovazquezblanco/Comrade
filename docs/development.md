@@ -85,7 +85,18 @@ starts meanwhile runs in the background: no window until an assistant opens a ta
 then opens one without activating it), and it quits once it has had no window and no assistant for
 30 seconds (`BackgroundLifetime`). WinUI ends an app with its last window, so a background COMrade keeps
 a window that is never shown, and closing the one an assistant opened does not disconnect assistants.
-A COMrade the user starts is unchanged: it opens a window, and ends with its last one.
+A COMrade the user starts opens a window, and ends with its last one.
+
+There is one COMrade per user session (`SingleInstance`), so that every window is in one process and
+one MCP server serves them all: it holds a named mutex and listens on a pipe, and a COMrade started
+later asks it for a window there and ends. One that an assistant started just ends. If asking fails
+(the first is quitting, or belongs to an elevated process), the later one runs on its own, as COMrade
+did before.
+
+Assistants see the windows through `list_windows`, `open_window` and `close_window`, and choose where
+a new tab goes with the `window` parameter of `open_port` (`IAssistantHost`). They may close a window
+only when they may use every tab in it, and never the only window of a COMrade the user started: it
+would quit and end their connection.
 
 The setup steps for each client live in `COMrade.Core/Mcp/ClientSetup.cs`. Clients change how they
 take servers: check the steps against their documentation when one reports a problem.
