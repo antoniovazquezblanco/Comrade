@@ -16,9 +16,11 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
 
-  <!-- The pipe's name and the settings check, shared with COMrade without referencing COMrade.Core. -->
+  <!-- The pipe's name, the settings check and the launch announcement, shared with COMrade without
+       referencing COMrade.Core. -->
   <ItemGroup>
     <Compile Include="..\COMrade.Core\Mcp\McpPipe.cs" Link="McpPipe.cs" />
+    <Compile Include="..\COMrade.Core\Mcp\McpLaunch.cs" Link="McpLaunch.cs" />
   </ItemGroup>
 
 </Project>

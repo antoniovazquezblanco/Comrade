@@ -78,6 +78,15 @@ claude mcp add comrade -- "$PWD\COMrade\bin\x64\Debug\net10.0-windows10.0.19041.
 
 `COMRADE_MCP_PIPE` gives the relay another pipe name, for tests that run their own server.
 
+The relay starts `COMrade.exe` through Explorer, so that COMrade does not belong to the client's
+process tree. Explorer passes no arguments, so the relay tells COMrade how it was started with a named
+event, `COMrade.Mcp.Launching` (`McpLaunch`), which it holds until it has connected. A COMrade that
+starts meanwhile runs in the background: no window until an assistant opens a tab (`WindowManager.OpenTab`
+then opens one without activating it), and it quits once it has had no window and no assistant for
+30 seconds (`BackgroundLifetime`). WinUI ends an app with its last window, so a background COMrade keeps
+a window that is never shown, and closing the one an assistant opened does not disconnect assistants.
+A COMrade the user starts is unchanged: it opens a window, and ends with its last one.
+
 The setup steps for each client live in `COMrade.Core/Mcp/ClientSetup.cs`. Clients change how they
 take servers: check the steps against their documentation when one reports a problem.
 

@@ -334,7 +334,7 @@
                         </StackPanel>
                         <TextBlock
                             Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                            Text="When an assistant needs COMrade while it is closed, it starts COMrade, unless AI access is off."
+                            Text="When an assistant needs COMrade while it is closed, it starts COMrade in the background, unless AI access is off. A window opens when the assistant opens a port, and COMrade quits by itself once it has no window and no assistant."
                             TextWrapping="Wrap" />
                     </StackPanel>
                 </Border>

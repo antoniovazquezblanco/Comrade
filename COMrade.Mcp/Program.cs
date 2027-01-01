@@ -10,8 +10,8 @@ return await Relay.RunAsync();
 /// <summary>
 /// COMrade.Mcp.exe, the program an AI assistant's MCP client starts to use COMrade. It passes MCP
 /// messages between the client (standard input and output) and the running COMrade (a named pipe
-/// only the current user can open), starting COMrade first when it is not running and AI access is
-/// on. The tools themselves live in COMrade.
+/// only the current user can open), starting COMrade first, without a window, when it is not
+/// running and AI access is on. The tools themselves live in COMrade.
 /// </summary>
 internal static class Relay
 {
@@ -53,7 +53,10 @@ internal static class Relay
         if (IsAccessOff())
             return Fail("AI access is off in COMrade. Turn it on in COMrade's Settings, under AI assistants.");
 
-        if (!IsComradeRunning() && !StartComrade())
+        // A COMrade started here opens no window until an assistant needs one: it knows from this
+        // announcement, which stays until the relay connected, or gave up waiting.
+        using var announcement = IsComradeRunning() ? null : McpLaunch.Announce();
+        if (announcement is not null && !StartComrade())
             return null;
 
         return await TryConnectAsync(StartTimeout)

@@ -1,6 +1,7 @@
 using System;
 using System.Net.Http;
 using System.Reflection;
+using System.Threading.Tasks;
 using COMrade.Core.Mcp;
 using COMrade.Core.Ports;
 using COMrade.Core.Serial;
@@ -10,6 +11,7 @@ using COMrade.Core.Updates;
 using COMrade.ViewModels;
 using COMrade.Windowing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 
 namespace COMrade;
@@ -33,15 +35,48 @@ public partial class App : Application
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
+        // An AI assistant's relay started COMrade: no window opens until an assistant needs one.
+        var background = McpLaunch.IsAnnounced();
+
         var windows = Services.GetRequiredService<WindowManager>();
-        windows.Start();
+        windows.Start(background);
         // Created here, on the UI thread, where it then does its work.
         Services.GetRequiredService<UpdateService>().Start();
 
-        // AI assistants are let in once there is a window to show their tabs, and sent away with the last one.
         var mcp = Services.GetRequiredService<McpPipeServer>();
         mcp.Start();
-        windows.LastWindowClosed += async (_, _) => await mcp.DisposeAsync();
+        if (background)
+            QuitWhenUnused(windows, mcp);
+        else
+            // AI assistants are sent away with the last window, which shows their tabs.
+            windows.LastWindowClosed += async (_, _) => await ShutDownAsync(windows, mcp);
+    }
+
+    // Without windows nobody sees COMrade run, so it may not outlive its use: it quits when it has
+    // neither a window nor an assistant (see BackgroundLifetime).
+    private void QuitWhenUnused(WindowManager windows, McpPipeServer mcp)
+    {
+        var ui = DispatcherQueue.GetForCurrentThread();
+        bool InUse() => windows.Count > 0 || mcp.Clients > 0;
+
+        var lifetime = new BackgroundLifetime(InUse, () => ui.TryEnqueue(async () =>
+        {
+            // Used again since: its own check keeps COMrade.
+            if (InUse())
+                return;
+
+            await ShutDownAsync(windows, mcp);
+            Exit();
+        }));
+        windows.WindowsChanged += (_, _) => lifetime.Check();
+        mcp.Changed += (_, _) => lifetime.Check();
+        lifetime.Check();
+    }
+
+    private static async Task ShutDownAsync(WindowManager windows, McpPipeServer mcp)
+    {
+        windows.Stop();
+        await mcp.DisposeAsync();
     }
 
     private static ServiceProvider ConfigureServices()
