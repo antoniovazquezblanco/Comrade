@@ -557,6 +557,154 @@ public sealed class AssistantToolsTests : IAsyncDisposable
         Assert.Equal("Logging could not start: The disk is full.", error.Message);
     }
 
+    // Windows.
+
+    [Fact]
+    public async Task List_windows_shows_each_window_with_its_tabs_and_which_ones_may_be_used()
+    {
+        SetAccess(AiAccess.PerTab);
+        await OpenTabAsync(Ch340, WithMcp() with { Name = "Router console" });
+        _host.AddWindow();
+        await OpenTabAsync(Ftdi, window: 2);
+
+        var list = await _tools.ListWindowsAsync();
+
+        Assert.Equal(AiAccess.PerTab, list.Access);
+        Assert.Equal([1, 2], list.Windows.Select(window => window.Window));
+        Assert.Equal([true, false], list.Windows.Select(window => window.Active));
+        Assert.Equal([("COM5", "Router console", true)], list.Windows[0].Tabs.Select(tab => (tab.Port, tab.Name, tab.Allowed)));
+        Assert.Equal([("COM3", (string?)null, false)], list.Windows[1].Tabs.Select(tab => (tab.Port, tab.Name, tab.Allowed)));
+        Assert.Equal(PortSessionState.Open, list.Windows[0].Tabs[0].State);
+    }
+
+    [Fact]
+    public async Task An_empty_window_can_be_opened_and_given_a_tab()
+    {
+        var opened = await _tools.OpenWindowAsync();
+        var status = await _tools.OpenPortAsync("COM5", window: opened.Window);
+
+        Assert.Equal((2, false), (opened.Window, opened.Active));
+        Assert.Empty(opened.Tabs);
+        Assert.Equal(PortSessionState.Open, status.State);
+        Assert.Equal(["COM5"], _host.Windows.Single(window => window.Id == 2).Tabs.Select(tab => tab.Session.Port.PortName));
+        Assert.Empty(_host.Windows.Single(window => window.Id == 1).Tabs);
+    }
+
+    [Fact]
+    public async Task Open_port_without_a_window_uses_the_window_used_last()
+    {
+        _host.AddWindow();
+        _host.ActiveWindow = 2;
+
+        await _tools.OpenPortAsync("COM5");
+
+        Assert.Equal(["COM5"], _host.Windows.Single(window => window.Id == 2).Tabs.Select(tab => tab.Session.Port.PortName));
+    }
+
+    [Fact]
+    public async Task Open_port_refuses_a_window_that_does_not_exist()
+    {
+        var error = await Assert.ThrowsAsync<McpException>(() => _tools.OpenPortAsync("COM5", window: 9));
+
+        Assert.Equal("There is no window 9. list_windows lists them.", error.Message);
+        Assert.Empty(_host.Tabs);
+    }
+
+    [Fact]
+    public async Task A_port_already_open_stays_in_its_window()
+    {
+        await OpenTabAsync(Ch340);
+        _host.AddWindow();
+
+        var status = await _tools.OpenPortAsync("COM5", window: 2);
+
+        Assert.Equal(PortSessionState.Open, status.State);
+        Assert.Single(_host.Windows.Single(window => window.Id == 1).Tabs);
+        Assert.Empty(_host.Windows.Single(window => window.Id == 2).Tabs);
+    }
+
+    [Fact]
+    public async Task Closing_a_window_closes_it_with_the_ports_of_its_tabs()
+    {
+        _host.AddWindow();
+        var tab = await OpenTabAsync(Ch340, window: 2);
+
+        var result = await _tools.CloseWindowAsync(2);
+
+        Assert.Equal("Closed window 2 and the ports of its tabs: COM5.", result.Result);
+        Assert.Equal([1], _host.Windows.Select(window => window.Id));
+        Assert.NotEqual(PortSessionState.Open, tab.Session.State);
+    }
+
+    [Fact]
+    public async Task An_empty_window_closes_without_a_word_about_ports()
+    {
+        _host.AddWindow();
+
+        var result = await _tools.CloseWindowAsync(2);
+
+        Assert.Equal("Closed window 2.", result.Result);
+    }
+
+    [Fact]
+    public async Task Closing_a_window_that_does_not_exist_says_so()
+    {
+        var error = await Assert.ThrowsAsync<McpException>(() => _tools.CloseWindowAsync(7));
+
+        Assert.Equal("There is no window 7. list_windows lists them.", error.Message);
+    }
+
+    [Fact]
+    public async Task A_window_with_a_tab_the_assistant_may_not_use_stays_open()
+    {
+        SetAccess(AiAccess.PerTab);
+        _host.AddWindow();
+        await OpenTabAsync(Ch340, WithMcp(), window: 2);
+        await OpenTabAsync(Ftdi, window: 2);
+
+        var error = await Assert.ThrowsAsync<McpException>(() => _tools.CloseWindowAsync(2));
+
+        Assert.Contains("you may not close it", error.Message);
+        Assert.Contains("turn on MCP in its tab's toolbar", error.Message);
+        Assert.Equal([1, 2], _host.Windows.Select(window => window.Id));
+    }
+
+    [Fact]
+    public async Task The_only_window_of_a_comrade_the_user_started_stays_open()
+    {
+        _host.QuitsWithLastWindow = true;
+
+        var error = await Assert.ThrowsAsync<McpException>(() => _tools.CloseWindowAsync(1));
+
+        Assert.Contains("only window", error.Message);
+        Assert.Contains("end your connection", error.Message);
+        Assert.Single(_host.Windows);
+    }
+
+    [Fact]
+    public async Task The_last_window_of_a_comrade_running_in_the_background_can_be_closed()
+    {
+        var result = await _tools.CloseWindowAsync(1);
+
+        Assert.Equal("Closed window 1.", result.Result);
+        Assert.Empty(_host.Windows);
+    }
+
+    [Fact]
+    public async Task Windows_cannot_be_opened_or_closed_while_ai_access_is_off()
+    {
+        SetAccess(AiAccess.Off);
+
+        var open = await Assert.ThrowsAsync<McpException>(() => _tools.OpenWindowAsync());
+        var close = await Assert.ThrowsAsync<McpException>(() => _tools.CloseWindowAsync(1));
+        var list = await _tools.ListWindowsAsync();
+
+        Assert.Contains("AI access is off", open.Message);
+        Assert.Contains("AI access is off", close.Message);
+        Assert.Equal(AiAccess.Off, list.Access);
+        Assert.Single(_host.Windows);
+    }
+
     // What the tabs show.
 
     [Fact]
@@ -701,9 +849,9 @@ public sealed class AssistantToolsTests : IAsyncDisposable
         Assert.Equal(10, result.SkippedBytes);
     }
 
-    private async Task<FakeAssistantTab> OpenTabAsync(SerialPortInfo port, DeviceSettings? settings = null)
+    private async Task<FakeAssistantTab> OpenTabAsync(SerialPortInfo port, DeviceSettings? settings = null, int? window = null)
     {
-        var tab = _host.AddTab(port, settings);
+        var tab = _host.AddTab(port, settings, window);
         await tab.OpenAsync();
         return tab;
     }

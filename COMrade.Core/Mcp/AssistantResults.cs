@@ -10,6 +10,26 @@ namespace COMrade.Core.Mcp;
 /// <summary>The result of list_ports.</summary>
 internal sealed record PortsResult(AiAccess Access, IReadOnlyList<PortEntry> Ports);
 
+/// <summary>The result of list_windows.</summary>
+internal sealed record WindowsResult(AiAccess Access, IReadOnlyList<WindowEntry> Windows);
+
+/// <summary>A COMrade window, as list_windows and open_window return it.</summary>
+/// <param name="Window">The number that names the window to open_port and close_window.</param>
+/// <param name="Title">What the window's title bar says.</param>
+/// <param name="Active">open_port puts a new tab here, unless it is told another window.</param>
+/// <param name="Tabs">The device tabs of the window.</param>
+internal sealed record WindowEntry(int Window, string Title, bool Active, IReadOnlyList<WindowTab> Tabs);
+
+/// <summary>A device tab of a window.</summary>
+/// <param name="Port">COM name, e.g. COM5.</param>
+/// <param name="Name">The tab's name, e.g. "Router console".</param>
+/// <param name="State">The tab's port state.</param>
+/// <param name="Allowed">You may use it.</param>
+internal sealed record WindowTab(string Port, string? Name, PortSessionState State, bool Allowed);
+
+/// <summary>The result of close_window.</summary>
+internal sealed record WindowResult(int Window, string Result);
+
 /// <summary>A port of the computer, or a device tab whose device may be unplugged.</summary>
 /// <param name="Port">COM name, e.g. COM5.</param>
 /// <param name="Name">The tab's name, e.g. "Router console".</param>

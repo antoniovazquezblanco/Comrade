@@ -83,6 +83,9 @@ public sealed partial class MainWindow : Window
 
     public MainViewModel ViewModel { get; }
 
+    /// <summary>Tells the window from the others for as long as COMrade runs; AI assistants name windows by it.</summary>
+    public int Id { get; set; }
+
     private void UpdateForScale()
     {
         if (_closed)
